@@ -1,11 +1,42 @@
 import { NextResponse } from "next/server";
 import { MercadoPagoConfig, Preference } from "mercadopago";
+import { z } from "zod";
 import { sendOrderConfirmationEmail } from "@/lib/email/resend";
 import {
   createSupabaseAdminClient,
   isSupabaseConfigured,
 } from "@/lib/supabase/client";
 import { Order, StoreSettings } from "@/types/database";
+
+const checkoutOrderSchema = z.object({
+  order: z.object({
+    order_number: z.string().min(3).max(40),
+    customer_email: z.string().email("Correo electrónico inválido"),
+    customer_name: z.string().min(2).max(120),
+    customer_phone: z.string().min(6).max(30),
+    customer_dni: z.string().min(6).max(20),
+    shipping_method: z.enum(["correo_domicilio", "correo_sucursal"]),
+    shipping_cost: z.number().min(0),
+    payment_method: z.enum(["mercadopago", "bank_transfer"]),
+    subtotal: z.number().min(0),
+    discount_amount: z.number().min(0),
+    transfer_discount_amount: z.number().min(0),
+    total: z.number().min(0),
+    items: z
+      .array(
+        z.object({
+          product_id: z.string().min(1),
+          variant_id: z.string().min(1),
+          product_name: z.string().min(1),
+          variant_label: z.string().min(1),
+          unit_price: z.number().min(0),
+          quantity: z.number().int().positive(),
+          line_total: z.number().min(0),
+        })
+      )
+      .min(1, "El pedido debe incluir al menos un producto"),
+  }),
+});
 
 export async function POST(request: Request) {
   try {
@@ -14,11 +45,24 @@ export async function POST(request: Request) {
       settings?: StoreSettings;
     };
 
+    const parsed = checkoutOrderSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            parsed.error.issues[0]?.message ||
+            "Datos del pedido inválidos. Revisá el formulario.",
+        },
+        { status: 400 }
+      );
+    }
+
     const { order, settings } = body;
     const siteUrl =
       process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
 
-    // 1. Si Supabase está configurado, persistimos la orden e ítems en PostgreSQL
+    // 1. Si Supabase está configurado, persistimos la orden siempre como pendiente (nunca aprobada por el cliente)
     if (isSupabaseConfigured()) {
       try {
         const supabase = createSupabaseAdminClient();
@@ -35,13 +79,13 @@ export async function POST(request: Request) {
             shipping_cost: order.shipping_cost,
             discreet_packaging: order.discreet_packaging,
             payment_method: order.payment_method,
-            payment_status: order.payment_status,
+            payment_status: "pending",
             coupon_code: order.coupon_code,
             subtotal: order.subtotal,
             discount_amount: order.discount_amount,
             transfer_discount_amount: order.transfer_discount_amount,
             total: order.total,
-            order_status: order.order_status,
+            order_status: "awaiting_payment",
             notes: order.notes,
           })
           .select("id")

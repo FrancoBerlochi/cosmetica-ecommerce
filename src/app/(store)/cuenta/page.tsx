@@ -25,17 +25,27 @@ export default function CuentaPage() {
   const orders = useStore((s) => s.orders);
   const wishlist = useStore((s) => s.wishlist);
 
-  const [email, setEmail] = useState("valentina.gomez@gmail.com");
+  const supabaseReady = isSupabaseConfigured();
+
+  const [email, setEmail] = useState(
+    supabaseReady ? "" : "valentina.gomez@gmail.com"
+  );
   const [password, setPassword] = useState("");
-  const [fullName, setFullName] = useState("Valentina Gómez");
+  const [fullName, setFullName] = useState(
+    supabaseReady ? "" : "Valentina Gómez"
+  );
   const [isRegistering, setIsRegistering] = useState(false);
   const [loggedUser, setLoggedUser] = useState<{
     name: string;
     email: string;
-  } | null>({
-    name: "Valentina Gómez",
-    email: "valentina.gomez@gmail.com",
-  });
+  } | null>(
+    supabaseReady
+      ? null
+      : {
+          name: "Valentina Gómez",
+          email: "valentina.gomez@gmail.com",
+        }
+  );
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
