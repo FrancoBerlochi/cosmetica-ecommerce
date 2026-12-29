@@ -96,11 +96,20 @@ export async function POST(request: Request) {
       });
       const preference = new Preference(client);
 
+      // Si hay cupón aplicado, prorrateamos el descuento proporcionalmente en los ítems para que MP cobre el total real
+      const discountRatio =
+        order.discount_amount > 0 && order.subtotal > 0
+          ? Math.max(0, (order.subtotal - order.discount_amount) / order.subtotal)
+          : 1;
+
       const mpItems = order.items.map((item) => ({
         id: item.variant_id,
         title: `${item.product_name} (${item.variant_label})`,
         quantity: item.quantity,
-        unit_price: Number(item.unit_price),
+        unit_price: Math.max(
+          1,
+          Math.round(Number(item.unit_price) * discountRatio * 100) / 100
+        ),
         currency_id: "ARS",
       }));
 

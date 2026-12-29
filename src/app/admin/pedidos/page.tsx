@@ -67,22 +67,34 @@ Podés rastrear tu paquete en tiempo real acá: ${trackingUrl}
 
   const handleApproveTransfer = async (order: Order) => {
     setSendingOrderId(order.id);
-    updateOrderStatus(order.id, "paid", "approved");
+    try {
+      const res = await fetch("/api/orders/ship", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "approve_payment",
+          order: { ...order, order_status: "paid", payment_status: "approved" },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data?.error || "No se pudo notificar la aprobación.");
+      }
 
-    await fetch("/api/orders/ship", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "approve_payment",
-        order: { ...order, order_status: "paid", payment_status: "approved" },
-      }),
-    }).catch(() => {});
-
-    setSendingOrderId(null);
-    toast.success(`Transferencia aprobada para #${order.order_number}`, {
-      description:
-        "Se envió el email de pago acreditado al cliente vía Resend.",
-    });
+      updateOrderStatus(order.id, "paid", "approved");
+      toast.success(`Transferencia aprobada para #${order.order_number}`, {
+        description:
+          "Se envió el email de pago acreditado al cliente vía Resend.",
+      });
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Error al aprobar la transferencia."
+      );
+    } finally {
+      setSendingOrderId(null);
+    }
   };
 
   const handleDispatchCorreoArgentino = async (order: Order) => {
@@ -100,29 +112,41 @@ Podés rastrear tu paquete en tiempo real acá: ${trackingUrl}
     }
 
     setSendingOrderId(order.id);
-    updateOrderStatus(order.id, "shipped", "approved", code);
-
-    await fetch("/api/orders/ship", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "ship_correo_argentino",
-        order: {
-          ...order,
-          order_status: "shipped",
-          payment_status: "approved",
-          tracking_number: code,
-        },
-      }),
-    }).catch(() => {});
-
-    setSendingOrderId(null);
-    toast.success(
-      `¡Pedido #${order.order_number} despachado por Correo Argentino!`,
-      {
-        description: `Se envió automáticamente el email con Resend incluyendo el código ${code} y el enlace de seguimiento.`,
+    try {
+      const res = await fetch("/api/orders/ship", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "ship_correo_argentino",
+          order: {
+            ...order,
+            order_status: "shipped",
+            payment_status: "approved",
+            tracking_number: code,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data?.error || "No se pudo registrar el despacho.");
       }
-    );
+
+      updateOrderStatus(order.id, "shipped", "approved", code);
+      toast.success(
+        `¡Pedido #${order.order_number} despachado por Correo Argentino!`,
+        {
+          description: `Se envió automáticamente el email con Resend incluyendo el código ${code} y el enlace de seguimiento.`,
+        }
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Error al despachar el pedido y enviar el correo."
+      );
+    } finally {
+      setSendingOrderId(null);
+    }
   };
 
   return (

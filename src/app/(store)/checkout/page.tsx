@@ -220,9 +220,6 @@ export default function CheckoutPage() {
     };
 
     try {
-      // Guardar en estado local y descontar stock
-      addOrder(newOrder);
-
       // Llamar al backend para crear preferencia de Mercado Pago, guardar en Supabase y enviar Email con Resend
       const response = await fetch("/api/checkout/mercadopago", {
         method: "POST",
@@ -234,6 +231,14 @@ export default function CheckoutPage() {
       });
 
       const data = await response.json();
+      if (!response.ok || !data.ok) {
+        throw new Error(
+          data?.error || "No se pudo registrar el pedido en el servidor."
+        );
+      }
+
+      // Guardar en estado local y descontar stock solo si el backend respondió correctamente
+      addOrder(newOrder);
       clearCart();
 
       toast.success(`¡Pedido #${orderNumber} registrado con éxito!`, {
@@ -250,8 +255,12 @@ export default function CheckoutPage() {
           )}&method=${paymentMethod}`
         );
       }
-    } catch {
-      toast.error("Ocurrió un error al procesar tu pedido. Intentá nuevamente.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Ocurrió un error al procesar tu pedido. Intentá nuevamente."
+      );
       setSubmitting(false);
     }
   };

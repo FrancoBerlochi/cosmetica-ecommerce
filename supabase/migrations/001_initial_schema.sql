@@ -28,7 +28,7 @@ BEGIN
     NEW.id,
     NEW.email,
     COALESCE(NEW.raw_user_meta_data->>'full_name', ''),
-    COALESCE(NEW.raw_user_meta_data->>'role', 'customer')
+    'customer'
   );
   RETURN NEW;
 END;
@@ -288,7 +288,13 @@ CREATE POLICY "Admin full access settings" ON public.store_settings FOR ALL USIN
 
 -- Políticas para clientes (Perfiles, Pedidos y Wishlist)
 CREATE POLICY "Users view own profile" ON public.profiles FOR SELECT USING (auth.uid() = id OR public.is_admin());
-CREATE POLICY "Users update own profile" ON public.profiles FOR UPDATE USING (auth.uid() = id);
+CREATE POLICY "Users update own profile" ON public.profiles
+  FOR UPDATE
+  USING (auth.uid() = id)
+  WITH CHECK (
+    auth.uid() = id
+    AND role = (SELECT p.role FROM public.profiles p WHERE p.id = auth.uid())
+  );
 CREATE POLICY "Anyone can create orders (Guest Checkout)" ON public.orders FOR INSERT WITH CHECK (true);
 CREATE POLICY "Users view own orders" ON public.orders FOR SELECT USING (auth.uid() = user_id OR public.is_admin());
 CREATE POLICY "Anyone can insert order items" ON public.order_items FOR INSERT WITH CHECK (true);

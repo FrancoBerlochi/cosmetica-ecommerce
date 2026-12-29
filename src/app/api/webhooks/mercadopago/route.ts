@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { MercadoPagoConfig, Payment } from "mercadopago";
 import { sendPaymentApprovedEmail } from "@/lib/email/resend";
@@ -7,8 +8,48 @@ import {
 } from "@/lib/supabase/client";
 
 /**
+ * Valida la firma HMAC-SHA256 oficial de Mercado Pago (header x-signature)
+ * cuando MP_WEBHOOK_SECRET está configurado en variables de entorno.
+ */
+function verifyMercadoPagoSignature(
+  request: Request,
+  dataId: string | null
+): boolean {
+  const secret = process.env.MP_WEBHOOK_SECRET;
+  if (!secret || secret.includes("tu-webhook-secret")) {
+    return true; // Modo desarrollo sin secret configurado
+  }
+
+  const xSignature = request.headers.get("x-signature");
+  const xRequestId = request.headers.get("x-request-id");
+  if (!xSignature || !xRequestId || !dataId) return false;
+
+  let ts = "";
+  let v1 = "";
+  for (const part of xSignature.split(",")) {
+    const [key, value] = part.split("=").map((s) => s.trim());
+    if (key === "ts") ts = value;
+    if (key === "v1") v1 = value;
+  }
+  if (!ts || !v1) return false;
+
+  const manifest = `id:${dataId.toLowerCase()};request-id:${xRequestId};ts:${ts};`;
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(manifest)
+    .digest("hex");
+
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const receivedBuf = Buffer.from(v1, "utf8");
+  if (expectedBuf.length !== receivedBuf.length) return false;
+
+  return crypto.timingSafeEqual(expectedBuf, receivedBuf);
+}
+
+/**
  * Webhook oficial de Mercado Pago para recibir notificaciones de pago (payment.created / payment.updated)
- * Actualiza el estado de la orden en Supabase, descuenta el stock de las variantes y envía el email con Resend.
+ * Valida firma x-signature, garantiza idempotencia, actualiza la orden en Supabase,
+ * descuenta el stock de las variantes y envía el email con Resend.
  */
 export async function POST(request: Request) {
   try {
@@ -25,6 +66,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ received: true });
     }
 
+    if (!verifyMercadoPagoSignature(request, String(paymentId))) {
+      return NextResponse.json(
+        { received: false, error: "Invalid webhook signature" },
+        { status: 401 }
+      );
+    }
+
     const mpAccessToken = process.env.MP_ACCESS_TOKEN;
     if (!mpAccessToken || mpAccessToken.includes("tu-access-token")) {
       return NextResponse.json({ received: true, mode: "sandbox_unconfigured" });
@@ -39,6 +87,18 @@ export async function POST(request: Request) {
 
     if (externalReference && isSupabaseConfigured()) {
       const supabase = createSupabaseAdminClient();
+
+      // Idempotencia: evitar descontar stock y reenviar email si el pago ya estaba aprobado
+      const { data: existingOrder } = await supabase
+        .from("orders")
+        .select("payment_status, mp_payment_id")
+        .eq("order_number", externalReference)
+        .single();
+
+      if (existingOrder?.payment_status === "approved") {
+        return NextResponse.json({ received: true, status, duplicate: true });
+      }
+
       const mappedPaymentStatus =
         status === "approved"
           ? "approved"

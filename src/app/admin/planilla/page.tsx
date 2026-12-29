@@ -1028,7 +1028,7 @@ export default function AdminPlanillaPage() {
                     { id: "all", label: "Todos" },
                     { id: "lingerie", label: "Lencería" },
                     { id: "skincare", label: "Skin Care" },
-                    { id: "kit", label: "Kits & Rituales" },
+                    { id: "bundle", label: "Kits & Rituales" },
                   ].map((cat) => (
                     <button
                       key={cat.id}
