@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdminApi } from "@/lib/auth/admin-guard";
 import {
   sendOrderShippedEmail,
   sendPaymentApprovedEmail,
@@ -8,7 +9,6 @@ import {
   createSupabaseAdminClient,
   isSupabaseConfigured,
 } from "@/lib/supabase/client";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { Order } from "@/types/database";
 
 /**
@@ -18,33 +18,8 @@ import { Order } from "@/types/database";
  */
 export async function POST(request: Request) {
   try {
-    // Cuando Supabase está configurado, exigimos sesión autenticada con rol 'admin'
-    if (isSupabaseConfigured()) {
-      const serverSupabase = await createSupabaseServerClient();
-      const {
-        data: { user },
-      } = await serverSupabase.auth.getUser();
-
-      if (!user) {
-        return NextResponse.json(
-          { ok: false, error: "No autenticado" },
-          { status: 401 }
-        );
-      }
-
-      const { data: profile } = await serverSupabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
-
-      if (profile?.role !== "admin") {
-        return NextResponse.json(
-          { ok: false, error: "Acceso restringido a administradores" },
-          { status: 403 }
-        );
-      }
-    }
+    const auth = await requireAdminApi();
+    if (!auth.authorized) return auth.response;
 
     const body = (await request.json()) as {
       action: "ship_correo_argentino" | "approve_payment";

@@ -116,7 +116,7 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
           buildBreadcrumbJsonLd(breadcrumbs),
         ]}
       />
-      <ProductDetailClient initialProduct={product} />
+      <ProductDetailClient key={product.id} initialProduct={product} />
     </>
   );
 }

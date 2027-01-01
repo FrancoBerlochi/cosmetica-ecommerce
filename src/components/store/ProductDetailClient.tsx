@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -61,13 +61,6 @@ export function ProductDetailClient({
   const [reviewComment, setReviewComment] = useState("");
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewContext, setReviewContext] = useState("");
-
-  // Resetear selección al navegar a otro producto
-  useEffect(() => {
-    setSelectedImageIdx(0);
-    setSelectedVariantId(product.variants[0]?.id || "");
-    setQuantity(1);
-  }, [product.id]);
 
   const selectedVariant =
     product.variants.find((v) => v.id === selectedVariantId) ||
@@ -139,20 +132,36 @@ export function ProductDetailClient({
     });
   };
 
-  const handleSubmitReview = (e: React.FormEvent) => {
+  const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewAuthor.trim() || !reviewComment.trim()) return;
 
-    addReview({
-      id: `rev-${Date.now()}`,
+    const payload = {
       product_id: product.id,
       author_name: reviewAuthor.trim(),
       rating: reviewRating,
       comment: reviewComment.trim(),
       skin_type_context:
-        product.product_type !== "lingerie" ? reviewContext : undefined,
+        product.product_type !== "lingerie" && reviewContext.trim()
+          ? reviewContext.trim()
+          : undefined,
       size_purchased:
         product.product_type !== "skincare" ? selectedVariant?.size : undefined,
+    };
+
+    try {
+      await fetch("/api/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      // Mantiene persistencia local en modo demo
+    }
+
+    addReview({
+      id: `rev-${Date.now()}`,
+      ...payload,
       verified_purchase: true,
       is_approved: true,
       created_at: new Date().toISOString(),

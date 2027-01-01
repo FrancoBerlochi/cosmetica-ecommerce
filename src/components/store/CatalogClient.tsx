@@ -14,34 +14,26 @@ import { ProductCard } from "@/components/product/ProductCard";
 import { SizeGuideModal } from "@/components/product/SizeGuideModal";
 import { useStore } from "@/store/useStore";
 
-function CatalogContent() {
-  const searchParams = useSearchParams();
-  const initialCategoryParam = searchParams.get("categoria") || "todos";
-  const initialQueryParam = searchParams.get("q") || "";
-
+function CatalogContent({
+  initialCategory,
+  initialQuery,
+}: {
+  initialCategory: string;
+  initialQuery: string;
+}) {
   const products = useStore((s) => s.products);
 
   const [categoryFilter, setCategoryFilter] =
-    useState<string>(initialCategoryParam);
+    useState<string>(initialCategory);
   const [sizeFilter, setSizeFilter] = useState<string>("all");
   const [skinTypeFilter, setSkinTypeFilter] = useState<string>("all");
   const [routineStepFilter, setRoutineStepFilter] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState<string>(initialQueryParam);
+  const [searchQuery, setSearchQuery] = useState<string>(initialQuery);
   const [sortBy, setSortBy] = useState<
     "featured" | "price_asc" | "price_desc" | "promo"
   >("featured");
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-
-  // Sincronizar filtros cuando cambian los parámetros de la URL (incluyendo volver a /catalogo sin params)
-  React.useEffect(() => {
-    const catParam = searchParams.get("categoria");
-    const qParam = searchParams.get("q");
-    setCategoryFilter(catParam || "todos");
-    if (qParam !== null) {
-      setSearchQuery(qParam);
-    }
-  }, [searchParams]);
 
   const filteredProducts = useMemo(() => {
     return products
@@ -395,6 +387,19 @@ function CatalogContent() {
   );
 }
 
+function CatalogWithParams() {
+  const searchParams = useSearchParams();
+  const initialCategory = searchParams.get("categoria") || "todos";
+  const initialQuery = searchParams.get("q") || "";
+  return (
+    <CatalogContent
+      key={`${initialCategory}:${initialQuery}`}
+      initialCategory={initialCategory}
+      initialQuery={initialQuery}
+    />
+  );
+}
+
 export function CatalogClient() {
   return (
     <Suspense
@@ -404,7 +409,7 @@ export function CatalogClient() {
         </div>
       }
     >
-      <CatalogContent />
+      <CatalogWithParams />
     </Suspense>
   );
 }

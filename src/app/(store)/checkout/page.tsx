@@ -26,6 +26,17 @@ import {
   ShippingMethodType,
 } from "@/types/database";
 
+function createClientOrderIds() {
+  const ts = Date.now();
+  const orderNumber = `MC-${Math.floor(1050 + Math.random() * 8900)}`;
+  return {
+    orderId: `ord-${ts}`,
+    orderNumber,
+    ts,
+    createdAt: new Date(ts).toISOString(),
+  };
+}
+
 export default function CheckoutPage() {
   const router = useRouter();
   const cart = useStore((s) => s.cart);
@@ -73,14 +84,16 @@ export default function CheckoutPage() {
   );
 
   const availableBranches = getBranchesByProvince(province);
-
-  useEffect(() => {
-    if (availableBranches.length > 0) {
-      setSelectedBranch(
-        `${availableBranches[0].name} (${availableBranches[0].address})`
-      );
-    }
-  }, [province]);
+  const defaultBranchLabel = availableBranches[0]
+    ? `${availableBranches[0].name} (${availableBranches[0].address})`
+    : "";
+  const effectiveBranch =
+    selectedBranch &&
+    availableBranches.some(
+      (b) => `${b.name} (${b.address})` === selectedBranch
+    )
+      ? selectedBranch
+      : defaultBranchLabel;
 
   // Recalcular cotizaciones de Correo Argentino cuando cambia provincia, CP o subtotal
   useEffect(() => {
@@ -169,9 +182,9 @@ export default function CheckoutPage() {
 
     setSubmitting(true);
 
-    const orderNumber = `MC-${Math.floor(1050 + Math.random() * 8900)}`;
+    const { orderId, orderNumber, ts, createdAt } = createClientOrderIds();
     const newOrder: Order = {
-      id: `ord-${Date.now()}`,
+      id: orderId,
       order_number: orderNumber,
       customer_email: customerEmail.trim(),
       customer_name: customerName.trim(),
@@ -189,25 +202,23 @@ export default function CheckoutPage() {
         province,
         postalCode: postalCode.trim() || "1000",
         branchName:
-          shippingMethod === "correo_sucursal" ? selectedBranch : undefined,
+          shippingMethod === "correo_sucursal" ? effectiveBranch : undefined,
       },
       shipping_cost: shippingCost,
       tracking_number: null,
       discreet_packaging: discreetPackaging,
       payment_method: paymentMethod,
-      payment_status:
-        paymentMethod === "mercadopago" ? "approved" : "pending",
+      payment_status: "pending",
       coupon_code: appliedCoupon?.code || null,
       subtotal,
       discount_amount: couponDiscount,
       transfer_discount_amount: transferDiscount,
       total: finalTotal,
-      order_status:
-        paymentMethod === "mercadopago" ? "paid" : "awaiting_payment",
+      order_status: "awaiting_payment",
       notes: notes.trim() || null,
-      created_at: new Date().toISOString(),
+      created_at: createdAt,
       items: cart.map((item, idx) => ({
-        id: `oi-${Date.now()}-${idx}`,
+        id: `oi-${ts}-${idx}`,
         product_id: item.productId,
         variant_id: item.variantId,
         product_name: item.name,
@@ -237,8 +248,8 @@ export default function CheckoutPage() {
         );
       }
 
-      // Guardar en estado local y descontar stock solo si el backend respondió correctamente
-      addOrder(newOrder);
+      // Guardar en estado local con los totales verificados por el servidor y vaciar carrito
+      addOrder(data.order || newOrder);
       clearCart();
 
       toast.success(`¡Pedido #${orderNumber} registrado con éxito!`, {
@@ -479,7 +490,7 @@ export default function CheckoutPage() {
                   Seleccioná la Sucursal de Correo Argentino donde retirás:
                 </label>
                 <select
-                  value={selectedBranch}
+                  value={effectiveBranch}
                   onChange={(e) => setSelectedBranch(e.target.value)}
                   className="w-full px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl bg-[#FFF9FB] border border-[#F4B8C8] text-xs font-medium text-[#111111]"
                 >

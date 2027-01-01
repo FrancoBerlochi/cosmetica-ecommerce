@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Cormorant_Garamond, Plus_Jakarta_Sans } from "next/font/google";
 import { Toaster } from "sonner";
+import { StoreSupabaseSync } from "@/components/providers/StoreSupabaseSync";
 import { JsonLd } from "@/components/seo/JsonLd";
 import {
   buildOrganizationJsonLd,
@@ -108,6 +109,7 @@ export default function RootLayout({
     >
       <body className="min-h-screen flex flex-col bg-white text-[#111111] selection:bg-[#F4B8C8]/40 selection:text-[#111111]">
         <JsonLd data={[buildOrganizationJsonLd(), buildWebsiteJsonLd()]} />
+        <StoreSupabaseSync />
         {children}
         <Toaster
           position="bottom-right"

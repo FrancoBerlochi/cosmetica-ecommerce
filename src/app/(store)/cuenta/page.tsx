@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ExternalLink,
   Heart,
@@ -20,9 +21,14 @@ import {
 } from "@/lib/supabase/client";
 import { formatARS } from "@/lib/utils";
 import { useStore } from "@/store/useStore";
+import { Order } from "@/types/database";
 
-export default function CuentaPage() {
-  const orders = useStore((s) => s.orders);
+function CuentaContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectTarget = searchParams.get("redirect");
+
+  const localOrders = useStore((s) => s.orders);
   const wishlist = useStore((s) => s.wishlist);
 
   const supabaseReady = isSupabaseConfigured();
@@ -35,9 +41,12 @@ export default function CuentaPage() {
     supabaseReady ? "" : "Valentina Gómez"
   );
   const [isRegistering, setIsRegistering] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [userOrders, setUserOrders] = useState<Order[]>([]);
   const [loggedUser, setLoggedUser] = useState<{
     name: string;
     email: string;
+    role?: string;
   } | null>(
     supabaseReady
       ? null
@@ -47,48 +56,141 @@ export default function CuentaPage() {
         }
   );
 
+  // Sincronizar sesión real y pedidos del usuario autenticado cuando Supabase está activo
+  useEffect(() => {
+    if (!supabaseReady) return;
+    const supabase = createSupabaseBrowserClient();
+    let active = true;
+
+    const loadSession = async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!active) return;
+
+      if (!user) {
+        setLoggedUser(null);
+        setUserOrders([]);
+        return;
+      }
+
+      const [{ data: profile }, { data: dbOrders }] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("full_name, role")
+          .eq("id", user.id)
+          .maybeSingle(),
+        supabase
+          .from("orders")
+          .select("*, items:order_items(*)")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false }),
+      ]);
+
+      if (!active) return;
+      setLoggedUser({
+        name:
+          profile?.full_name ||
+          (user.user_metadata?.full_name as string) ||
+          user.email?.split("@")[0] ||
+          "Clienta",
+        email: user.email || "",
+        role: profile?.role || "customer",
+      });
+
+      if (Array.isArray(dbOrders)) {
+        setUserOrders(dbOrders as unknown as Order[]);
+      }
+    };
+
+    loadSession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(() => {
+      loadSession();
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [supabaseReady]);
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSupabaseConfigured()) {
-      const supabase = createSupabaseBrowserClient();
-      if (isRegistering) {
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: { data: { full_name: fullName } },
-        });
-        if (error) {
-          toast.error(error.message);
-          return;
-        }
-        toast.success("¡Cuenta creada en Supabase Auth!");
-      } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
-        if (error) {
-          toast.error(error.message);
-          return;
-        }
-        toast.success("¡Bienvenida nuevamente a Mirta Cosmética!");
-      }
-    } else {
-      toast.success(
-        isRegistering
-          ? "¡Cuenta creada con éxito!"
-          : "¡Sesión iniciada en Mirta Cosmética!"
-      );
-    }
+    setSubmitting(true);
 
-    setLoggedUser({
-      name: fullName || email.split("@")[0],
-      email,
-    });
+    try {
+      if (supabaseReady) {
+        const supabase = createSupabaseBrowserClient();
+        if (isRegistering) {
+          const { error } = await supabase.auth.signUp({
+            email,
+            password,
+            options: { data: { full_name: fullName } },
+          });
+          if (error) {
+            toast.error(error.message);
+            return;
+          }
+          toast.success("¡Cuenta creada! Revisá tu correo si requiere confirmación.");
+        } else {
+          const { error } = await supabase.auth.signInWithPassword({
+            email,
+            password,
+          });
+          if (error) {
+            toast.error(error.message);
+            return;
+          }
+          toast.success("¡Bienvenida nuevamente a Mirta Cosmética!");
+          if (redirectTarget && redirectTarget.startsWith("/")) {
+            router.push(redirectTarget);
+            router.refresh();
+            return;
+          }
+        }
+      } else {
+        toast.success(
+          isRegistering
+            ? "¡Cuenta creada con éxito!"
+            : "¡Sesión iniciada en Mirta Cosmética!"
+        );
+        setLoggedUser({
+          name: fullName || email.split("@")[0],
+          email,
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const handleSignOut = async () => {
+    if (supabaseReady) {
+      const supabase = createSupabaseBrowserClient();
+      await supabase.auth.signOut();
+    }
+    setLoggedUser(null);
+    setUserOrders([]);
+    toast.info("Cerraste sesión");
+  };
+
+  const ordersToShow = supabaseReady ? userOrders : localOrders;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+      {redirectTarget === "/admin" && !loggedUser && (
+        <div className="mb-6 p-4 rounded-2xl bg-[#FFF9FB] border border-[#F4B8C8] text-xs text-[#111111] flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-[#D4728C] shrink-0" />
+          <span>
+            Iniciá sesión con tu cuenta de <strong>administrador</strong> para
+            acceder al Panel de Administración.
+          </span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
         {/* Columna Perfil / Login Opcional */}
         <div className="lg:col-span-4">
@@ -100,16 +202,30 @@ export default function CuentaPage() {
                 </div>
                 <div className="min-w-0">
                   <span className="text-[11px] uppercase tracking-wider text-[#D4728C] font-bold">
-                    Clienta Mirta Cosmética
+                    {loggedUser.role === "admin"
+                      ? "Administradora · Mirta Cosmética"
+                      : "Clienta Mirta Cosmética"}
                   </span>
                   <h2 className="font-serif-editorial text-2xl font-semibold text-[#111111] truncate">
                     {loggedUser.name}
                   </h2>
-                  <p className="text-xs text-[#6B6568] truncate">{loggedUser.email}</p>
+                  <p className="text-xs text-[#6B6568] truncate">
+                    {loggedUser.email}
+                  </p>
                 </div>
               </div>
 
               <div className="space-y-2 pt-2 border-t border-[#FCE7F3] text-xs">
+                {loggedUser.role === "admin" && (
+                  <Link
+                    href="/admin"
+                    className="flex items-center justify-between p-3 rounded-2xl bg-[#111111] text-white font-semibold"
+                  >
+                    <span>Ir al Panel Admin</span>
+                    <span className="text-[#F4B8C8]">→</span>
+                  </Link>
+                )}
+
                 <Link
                   href="/cuenta/favoritos"
                   className="flex items-center justify-between p-3 rounded-2xl bg-white border border-[#FCE7F3] hover:border-[#F4B8C8] font-semibold"
@@ -137,10 +253,7 @@ export default function CuentaPage() {
 
               <button
                 type="button"
-                onClick={() => {
-                  setLoggedUser(null);
-                  toast.info("Cerraste sesión");
-                }}
+                onClick={handleSignOut}
                 className="w-full py-2.5 rounded-full border border-[#111111] text-xs font-semibold text-[#111111] hover:bg-[#111111] hover:text-white transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -161,7 +274,8 @@ export default function CuentaPage() {
               </h2>
               <p className="text-xs text-[#6B6568]">
                 Recordá que podés comprar sin registrarte (Guest Checkout), o
-                iniciar sesión para guardar tus favoritos y direcciones.
+                iniciar sesión para guardar tus favoritos y consultar tus
+                pedidos.
               </p>
 
               {isRegistering && (
@@ -202,6 +316,7 @@ export default function CuentaPage() {
                 <input
                   type="password"
                   required
+                  minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -211,9 +326,14 @@ export default function CuentaPage() {
 
               <button
                 type="submit"
-                className="w-full py-3 rounded-full bg-[#111111] text-white text-xs font-bold uppercase tracking-wider cursor-pointer"
+                disabled={submitting}
+                className="w-full py-3 rounded-full bg-[#111111] text-white text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-60"
               >
-                {isRegistering ? "Registrarme" : "Ingresar"}
+                {submitting
+                  ? "Procesando..."
+                  : isRegistering
+                  ? "Registrarme"
+                  : "Ingresar"}
               </button>
 
               <button
@@ -244,96 +364,131 @@ export default function CuentaPage() {
             <Package className="w-6 h-6 text-[#D4728C]" />
           </div>
 
-          <div className="space-y-4">
-            {orders.map((order) => (
-              <div
-                key={order.id}
-                className="p-4 sm:p-6 rounded-3xl bg-white border border-[#FCE7F3] hover:border-[#F4B8C8] transition space-y-4"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#FCE7F3]">
-                  <div>
-                    <span className="text-xs font-bold text-[#D4728C]">
-                      Pedido #{order.order_number}
-                    </span>
-                    <p className="text-xs text-[#6B6568]">
-                      {new Date(order.created_at).toLocaleDateString("es-AR")} ·{" "}
-                      {order.payment_method === "mercadopago"
-                        ? "Mercado Pago"
-                        : "Transferencia Bancaria"}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-3 py-1 rounded-full bg-[#FCE7F3] text-[#111111] text-[11px] sm:text-xs font-bold">
-                      {order.order_status === "shipped"
-                        ? "Enviado por Correo Argentino"
-                        : order.order_status === "paid"
-                        ? "Pagado · En Preparación"
-                        : "Pendiente de Acreditación"}
-                    </span>
-                    <span className="text-base font-bold text-[#111111]">
-                      {formatARS(order.total)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 text-xs">
-                  {order.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between text-[#111111]"
-                    >
-                      <span>
-                        {item.quantity}× <strong>{item.product_name}</strong> (
-                        {item.variant_label})
+          {ordersToShow.length === 0 ? (
+            <div className="p-8 rounded-3xl bg-[#FFF9FB] border border-[#FCE7F3] text-center space-y-2">
+              <p className="font-serif-editorial text-xl text-[#111111]">
+                {supabaseReady && !loggedUser
+                  ? "Iniciá sesión para ver tu historial de pedidos"
+                  : "Todavía no tenés pedidos asociados a esta cuenta"}
+              </p>
+              <p className="text-xs text-[#6B6568]">
+                Si compraste como invitada, podés rastrear tu paquete en{" "}
+                <Link
+                  href="/seguimiento"
+                  className="text-[#D4728C] font-semibold underline"
+                >
+                  Seguimiento Correo Argentino
+                </Link>
+                .
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {ordersToShow.map((order) => (
+                <div
+                  key={order.id}
+                  className="p-4 sm:p-6 rounded-3xl bg-white border border-[#FCE7F3] hover:border-[#F4B8C8] transition space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#FCE7F3]">
+                    <div>
+                      <span className="text-xs font-bold text-[#D4728C]">
+                        Pedido #{order.order_number}
                       </span>
-                      <span className="font-semibold">
-                        {formatARS(item.line_total)}
+                      <p className="text-xs text-[#6B6568]">
+                        {new Date(order.created_at).toLocaleDateString("es-AR")}{" "}
+                        ·{" "}
+                        {order.payment_method === "mercadopago"
+                          ? "Mercado Pago"
+                          : "Transferencia Bancaria"}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-3 py-1 rounded-full bg-[#FCE7F3] text-[#111111] text-[11px] sm:text-xs font-bold">
+                        {order.order_status === "shipped"
+                          ? "Enviado por Correo Argentino"
+                          : order.order_status === "paid"
+                          ? "Pagado · En Preparación"
+                          : "Pendiente de Acreditación"}
+                      </span>
+                      <span className="text-base font-bold text-[#111111]">
+                        {formatARS(order.total)}
                       </span>
                     </div>
-                  ))}
-                </div>
+                  </div>
 
-                <div className="pt-3 border-t border-[#FCE7F3] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <span className="inline-flex items-center gap-1.5 text-[#6B6568]">
-                    <ShieldCheck className="w-4 h-4 text-[#D4728C] shrink-0" />
-                    {order.shipping_method === "correo_sucursal"
-                      ? `Correo Argentino Sucursal (${
-                          order.shipping_address.branchName ||
-                          order.shipping_address.city
-                        })`
-                      : `Correo Argentino Domicilio (${order.shipping_address.city})`}
-                  </span>
+                  <div className="space-y-1.5 text-xs">
+                    {order.items.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between text-[#111111]"
+                      >
+                        <span>
+                          {item.quantity}× <strong>{item.product_name}</strong>{" "}
+                          ({item.variant_label})
+                        </span>
+                        <span className="font-semibold">
+                          {formatARS(item.line_total)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
 
-                  {order.tracking_number ? (
-                    <a
-                      href={getCorreoArgentinoTrackingUrl(
-                        order.tracking_number
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#111111] text-white font-semibold w-full sm:w-auto"
-                    >
-                      <span className="font-mono text-xs">
-                        Track &amp; Trace: {order.tracking_number}
-                      </span>
-                      <ExternalLink className="w-3.5 h-3.5 text-[#F4B8C8] shrink-0" />
-                    </a>
-                  ) : (
-                    <Link
-                      href={`/seguimiento?order=${encodeURIComponent(
-                        order.order_number
-                      )}`}
-                      className="text-[#D4728C] font-semibold hover:underline"
-                    >
-                      Ver detalle del envío →
-                    </Link>
-                  )}
+                  <div className="pt-3 border-t border-[#FCE7F3] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <span className="inline-flex items-center gap-1.5 text-[#6B6568]">
+                      <ShieldCheck className="w-4 h-4 text-[#D4728C] shrink-0" />
+                      {order.shipping_method === "correo_sucursal"
+                        ? `Correo Argentino Sucursal (${
+                            order.shipping_address.branchName ||
+                            order.shipping_address.city
+                          })`
+                        : `Correo Argentino Domicilio (${order.shipping_address.city})`}
+                    </span>
+
+                    {order.tracking_number ? (
+                      <a
+                        href={getCorreoArgentinoTrackingUrl(
+                          order.tracking_number
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#111111] text-white font-semibold w-full sm:w-auto"
+                      >
+                        <span className="font-mono text-xs">
+                          Track &amp; Trace: {order.tracking_number}
+                        </span>
+                        <ExternalLink className="w-3.5 h-3.5 text-[#F4B8C8] shrink-0" />
+                      </a>
+                    ) : (
+                      <Link
+                        href={`/seguimiento?order=${encodeURIComponent(
+                          order.order_number
+                        )}`}
+                        className="text-[#D4728C] font-semibold hover:underline"
+                      >
+                        Ver detalle del envío →
+                      </Link>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
+  );
+}
+
+export default function CuentaPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-7xl mx-auto px-4 py-16 text-center text-sm text-[#6B6568]">
+          Cargando tu cuenta...
+        </div>
+      }
+    >
+      <CuentaContent />
+    </Suspense>
   );
 }

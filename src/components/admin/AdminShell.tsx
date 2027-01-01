@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -13,9 +13,26 @@ import {
   Sparkles,
   Truck,
 } from "lucide-react";
+import { useStore } from "@/store/useStore";
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const hydrateFromServer = useStore((s) => s.hydrateFromServer);
+
+  // Al entrar al panel Admin, sincronizamos órdenes reales desde Supabase si está activo
+  useEffect(() => {
+    let active = true;
+    fetch("/api/admin/orders", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.ok || !data?.configured) return;
+        hydrateFromServer({ orders: data.orders });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [hydrateFromServer]);
 
   const navItems = [
     {

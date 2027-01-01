@@ -14,6 +14,7 @@ import {
   User,
   X,
 } from "lucide-react";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 import { formatARS } from "@/lib/utils";
 import { useStore } from "@/store/useStore";
 
@@ -123,12 +124,14 @@ export function Navbar() {
 
         {/* Lado Derecho: Acciones de Usuario y Carrito */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          <Link
-            href="/admin"
-            className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#FFF9FB] border border-[#F4B8C8] text-[#111111] hover:bg-[#FCE7F3] transition shrink-0 whitespace-nowrap"
-          >
-            Panel Admin
-          </Link>
+          {!isSupabaseConfigured() && (
+            <Link
+              href="/admin"
+              className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#FFF9FB] border border-[#F4B8C8] text-[#111111] hover:bg-[#FCE7F3] transition shrink-0 whitespace-nowrap"
+            >
+              Panel Admin
+            </Link>
+          )}
 
           <Link
             href="/seguimiento"

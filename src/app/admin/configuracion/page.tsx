@@ -28,26 +28,55 @@ export default function AdminConfiguracionPage() {
   const [newMinPurchase, setNewMinPurchase] = useState(25000);
   const [newDescription, setNewDescription] = useState("");
 
-  const handleAddCoupon = (e: React.FormEvent) => {
+  const handleAddCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCode.trim()) return;
 
-    upsertCoupon({
-      id: `coup-${Date.now()}`,
-      code: newCode.trim().toUpperCase(),
-      description:
-        newDescription.trim() || `${newDiscountValue}% OFF en toda la tienda`,
-      discount_type: "percentage",
-      discount_value: Number(newDiscountValue),
-      min_purchase_amount: Number(newMinPurchase),
-      max_uses: 100,
-      used_count: 0,
-      is_active: true,
-    });
+    const cleanCode = newCode.trim().toUpperCase();
+    const desc =
+      newDescription.trim() || `${newDiscountValue}% OFF en toda la tienda`;
 
-    toast.success(`Cupón ${newCode.toUpperCase()} creado con éxito`);
-    setNewCode("");
-    setNewDescription("");
+    try {
+      const res = await fetch("/api/admin/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create_coupon",
+          coupon: {
+            code: cleanCode,
+            description: desc,
+            discount_type: "percentage",
+            discount_value: Number(newDiscountValue),
+            min_purchase_amount: Number(newMinPurchase),
+            max_uses: 100,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data?.error || "No se pudo guardar el cupón");
+      }
+
+      upsertCoupon({
+        id: data.coupon?.id || `coup-${Date.now()}`,
+        code: cleanCode,
+        description: desc,
+        discount_type: "percentage",
+        discount_value: Number(newDiscountValue),
+        min_purchase_amount: Number(newMinPurchase),
+        max_uses: 100,
+        used_count: 0,
+        is_active: true,
+      });
+
+      toast.success(`Cupón ${cleanCode} creado con éxito`);
+      setNewCode("");
+      setNewDescription("");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Error creando cupón"
+      );
+    }
   };
 
   return (
@@ -166,11 +195,32 @@ export default function AdminConfiguracionPage() {
 
         <button
           type="button"
-          onClick={() =>
-            toast.success(
-              "Configuración de Mirta Cosmética guardada correctamente"
-            )
-          }
+          onClick={async () => {
+            try {
+              const res = await fetch("/api/admin/config", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "save_settings",
+                  settings: {
+                    transfer_discount_percent: settings.transfer_discount_percent,
+                    bank_alias: settings.bank_alias,
+                    bank_cbu: settings.bank_cbu,
+                    bank_name: settings.bank_name,
+                    bank_holder: settings.bank_holder,
+                    whatsapp_number: settings.whatsapp_number,
+                    discreet_shipping_notice: settings.discreet_shipping_notice,
+                  },
+                }),
+              });
+              if (!res.ok) throw new Error();
+              toast.success(
+                "Configuración de Mirta Cosmética guardada correctamente"
+              );
+            } catch {
+              toast.error("Error al guardar la configuración general");
+            }
+          }}
           className="px-6 py-3 rounded-full bg-[#111111] text-white text-xs font-bold uppercase tracking-wider inline-flex items-center gap-2 cursor-pointer"
         >
           <Save className="w-4 h-4 text-[#F4B8C8]" />
@@ -280,9 +330,22 @@ export default function AdminConfiguracionPage() {
 
                 <button
                   type="button"
-                  onClick={() => {
-                    deleteCoupon(c.id);
-                    toast.info(`Cupón ${c.code} eliminado`);
+                  onClick={async () => {
+                    try {
+                      const res = await fetch("/api/admin/config", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          action: "delete_coupon",
+                          couponId: c.id,
+                        }),
+                      });
+                      if (!res.ok) throw new Error();
+                      deleteCoupon(c.id);
+                      toast.info(`Cupón ${c.code} eliminado`);
+                    } catch {
+                      toast.error("No se pudo eliminar el cupón");
+                    }
                   }}
                   className="p-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer self-end sm:self-center"
                 >
@@ -332,9 +395,23 @@ export default function AdminConfiguracionPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    toggleReviewApproval(rev.id);
-                    toast.info("Estado de la reseña actualizado");
+                  onClick={async () => {
+                    try {
+                      const res = await fetch("/api/admin/config", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          action: "toggle_review",
+                          reviewId: rev.id,
+                          isApproved: !rev.is_approved,
+                        }),
+                      });
+                      if (!res.ok) throw new Error();
+                      toggleReviewApproval(rev.id);
+                      toast.info("Estado de la reseña actualizado");
+                    } catch {
+                      toast.error("No se pudo actualizar la reseña");
+                    }
                   }}
                   className="text-xs font-bold text-[#D4728C] hover:underline cursor-pointer"
                 >

@@ -198,11 +198,20 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        const nextStock = item.stock + 5;
                         updateVariantStock(
                           item.productId,
                           item.variantId,
-                          item.stock + 5
+                          nextStock
                         );
+                        fetch("/api/admin/products", {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            variantId: item.variantId,
+                            stock: nextStock,
+                          }),
+                        }).catch(() => {});
                         toast.success(
                           `Se sumaron +5 unidades a ${item.productName} (${item.size})`
                         );

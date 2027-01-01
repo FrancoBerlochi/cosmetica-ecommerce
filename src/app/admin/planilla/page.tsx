@@ -21,7 +21,6 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import * as XLSX from "xlsx";
 import { formatARS } from "@/lib/utils";
 import { useStore } from "@/store/useStore";
 
@@ -91,23 +90,30 @@ export default function AdminPlanillaPage() {
     [rows, activeRowId]
   );
 
-  // Cargar borrador persistido al iniciar
+  // Cargar borrador persistido al iniciar (asíncrono para evitar renders en cascada)
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed.rows) && parsed.rows.length > 0) {
-          setRows(parsed.rows);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed.rows) && parsed.rows.length > 0) {
+            setRows(parsed.rows);
+          }
+          if (parsed.discountType) setDiscountType(parsed.discountType);
+          if (typeof parsed.discountValue === "number") {
+            setDiscountValue(parsed.discountValue);
+          }
         }
-        if (parsed.discountType) setDiscountType(parsed.discountType);
-        if (typeof parsed.discountValue === "number") {
-          setDiscountValue(parsed.discountValue);
-        }
+      } catch {
+        // Ignorar errores de localStorage
       }
-    } catch {
-      // Ignorar errores de localStorage
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Guardar borrador en localStorage automáticamente
@@ -304,30 +310,61 @@ export default function AdminPlanillaPage() {
     });
   }, [products, catalogCategory, catalogSearch]);
 
-  // 1. Guardar en Excel (Exportar) y reiniciar la planilla
-  const handleExportExcel = () => {
+  // 1. Guardar en Excel (Exportar con ExcelJS) y reiniciar la planilla
+  const handleExportExcel = async () => {
     if (rows.length === 0 || rows.every((r) => !r.cliente && !r.producto)) {
       toast.error("La planilla está vacía. Ingresá al menos una fila con datos.");
       return;
     }
 
     try {
-      const data: (string | number)[][] = [
-        ["MIRTA COSMÉTICA - PLANILLA DE VENTAS Y PEDIDOS"],
-        [`Fecha de Emisión: ${new Date().toLocaleString("es-AR")}`],
-        [],
-        [
-          "#",
-          "Cliente",
-          "Producto",
-          "Cantidad",
-          "Precio Unitario",
-          "Anticipo",
-          "Total (Cant. * Precio)",
-          "Saldo Restante Fila",
-        ],
+      const ExcelJS = (await import("exceljs")).default;
+      const wb = new ExcelJS.Workbook();
+      wb.creator = "Mirta Cosmética";
+      wb.created = new Date();
+
+      const ws = wb.addWorksheet("Planilla_Ventas");
+
+      ws.columns = [
+        { width: 6 },
+        { width: 26 },
+        { width: 42 },
+        { width: 12 },
+        { width: 18 },
+        { width: 16 },
+        { width: 22 },
+        { width: 20 },
       ];
 
+      // Título y fecha
+      const titleRow = ws.addRow(["MIRTA COSMÉTICA - PLANILLA DE VENTAS Y PEDIDOS"]);
+      titleRow.font = { bold: true, size: 14, color: { argb: "FF111111" } };
+      ws.addRow([`Fecha de Emisión: ${new Date().toLocaleString("es-AR")}`]);
+      ws.addRow([]);
+
+      // Encabezado de columnas con estética Mirta Cosmética
+      const headerRow = ws.addRow([
+        "#",
+        "Cliente",
+        "Producto",
+        "Cantidad",
+        "Precio Unitario",
+        "Anticipo",
+        "Total (Cant. * Precio)",
+        "Saldo Restante Fila",
+      ]);
+      headerRow.eachCell((cell) => {
+        cell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "FF111111" },
+        };
+        cell.font = { bold: true, color: { argb: "FFF4B8C8" }, size: 11 };
+        cell.alignment = { vertical: "middle", horizontal: "center" };
+      });
+      headerRow.height = 24;
+
+      // Filas de ventas
       rows.forEach((r, idx) => {
         const cant = Number(r.cantidad) || 0;
         const prec = Number(r.precio) || 0;
@@ -335,7 +372,7 @@ export default function AdminPlanillaPage() {
         const total = cant * prec;
         const saldoFila = total - ant;
 
-        data.push([
+        const dataRow = ws.addRow([
           idx + 1,
           r.cliente.trim() || "Sin nombre",
           r.producto.trim() || "Sin detalle",
@@ -345,51 +382,59 @@ export default function AdminPlanillaPage() {
           total,
           saldoFila,
         ]);
+
+        [5, 6, 7, 8].forEach((colIdx) => {
+          dataRow.getCell(colIdx).numFmt = "$#,##0";
+        });
       });
 
-      data.push([]);
-      data.push(["", "", "", "", "", "SUBTOTAL:", subtotal]);
-      data.push(["", "", "", "", "", "TOTAL ANTICIPOS:", totalAnticipos]);
-      data.push([
-        "",
-        "",
-        "",
-        "",
-        "",
-        `DESCUENTO APLICADO (${
-          discountType === "percent" ? `${discountValue}%` : "Monto Fijo"
-        }):`,
-        -descuentoMonto,
-      ]);
-      data.push(["", "", "", "", "", "TOTAL FINAL:", totalFinal]);
-      data.push(["", "", "", "", "", "SALDO FINAL A COBRAR:", saldoRestante]);
-
-      const ws = XLSX.utils.aoa_to_sheet(data);
-
-      ws["!cols"] = [
-        { wch: 5 },
-        { wch: 26 },
-        { wch: 40 },
-        { wch: 10 },
-        { wch: 16 },
-        { wch: 15 },
-        { wch: 22 },
-        { wch: 20 },
+      // Resumen final
+      ws.addRow([]);
+      const summaryRows: [string, number][] = [
+        ["SUBTOTAL:", subtotal],
+        ["TOTAL ANTICIPOS:", totalAnticipos],
+        [
+          `DESCUENTO APLICADO (${
+            discountType === "percent" ? `${discountValue}%` : "Monto Fijo"
+          }):`,
+          -descuentoMonto,
+        ],
+        ["TOTAL FINAL:", totalFinal],
+        ["SALDO FINAL A COBRAR:", saldoRestante],
       ];
 
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Planilla_Ventas");
+      summaryRows.forEach(([label, val], idx) => {
+        const sRow = ws.addRow(["", "", "", "", "", label, val]);
+        sRow.getCell(6).font = { bold: true };
+        sRow.getCell(7).font = {
+          bold: true,
+          color: { argb: idx === 3 ? "FFD4728C" : "FF111111" },
+        };
+        sRow.getCell(7).numFmt = "$#,##0";
+      });
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
 
       const now = new Date();
-      const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
-        now.getDate()
-      ).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(
-        now.getMinutes()
-      ).padStart(2, "0")}`;
-
+      const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+        2,
+        "0"
+      )}-${String(now.getDate()).padStart(2, "0")}_${String(
+        now.getHours()
+      ).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
       const filename = `Planilla_MirtaCosmetica_${dateStr}.xlsx`;
 
-      XLSX.writeFile(wb, filename);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
 
       // Requerimiento explícito: "al guardar como excel se reinicia la planilla para escribir otra"
       const freshRows = [createEmptyRow(), createEmptyRow()];
@@ -409,120 +454,153 @@ export default function AdminPlanillaPage() {
     }
   };
 
-  // 2. Importar Excel para corregir o retomar
-  const handleImportExcel = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // 2. Importar Excel (.xlsx) con ExcelJS para corregir o retomar
+  const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        const buffer = evt.target?.result as ArrayBuffer;
-        const wb = XLSX.read(buffer, { type: "array" });
-        const firstSheetName = wb.SheetNames[0];
-        const ws = wb.Sheets[firstSheetName];
-        const rawData = XLSX.utils.sheet_to_json<(string | number)[]>(ws, {
-          header: 1,
-        });
+    try {
+      const ExcelJS = (await import("exceljs")).default;
+      const buffer = await file.arrayBuffer();
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(buffer);
 
-        let headerRowIndex = -1;
-        for (let i = 0; i < Math.min(rawData.length, 10); i++) {
-          const rowStr = (rawData[i] || []).map((c) => String(c).toLowerCase()).join(" ");
-          if (rowStr.includes("cliente") && (rowStr.includes("producto") || rowStr.includes("total"))) {
-            headerRowIndex = i;
-            break;
-          }
-        }
+      const ws = wb.worksheets[0];
+      if (!ws) {
+        toast.warning("El archivo Excel no contiene hojas válidas.");
+        return;
+      }
 
-        const parsedRows: PlanillaRow[] = [];
-        let importedDiscount = 0;
+      const rawData: (string | number)[][] = [];
+      ws.eachRow({ includeEmpty: false }, (row) => {
+        const values = Array.isArray(row.values) ? row.values.slice(1) : [];
+        rawData.push(
+          values.map((cell) => {
+            if (cell == null) return "";
+            if (typeof cell === "object" && "result" in cell) {
+              return (cell as { result?: string | number }).result ?? "";
+            }
+            if (typeof cell === "object" && "text" in cell) {
+              return String((cell as { text?: string }).text ?? "");
+            }
+            return typeof cell === "number" ? cell : String(cell);
+          })
+        );
+      });
 
-        const startIndex = headerRowIndex !== -1 ? headerRowIndex + 1 : 0;
-
-        for (let i = startIndex; i < rawData.length; i++) {
-          const r = rawData[i] || [];
-          if (r.length === 0) continue;
-
-          const rowText = r.map((c) => String(c).toLowerCase()).join(" ");
-
-          if (rowText.includes("descuento")) {
-            const num = r.find((val) => typeof val === "number" || (!isNaN(Number(val)) && Number(val) !== 0));
-            if (num) importedDiscount = Math.abs(Number(num));
-            continue;
-          }
-
-          if (
-            rowText.includes("subtotal") ||
-            rowText.includes("total final") ||
-            rowText.includes("saldo final") ||
-            rowText.includes("total anticipos") ||
-            rowText.includes("mirta cosmética")
-          ) {
-            continue;
-          }
-
-          let colCliente = 1;
-          let colProducto = 2;
-          let colCantidad = 3;
-          let colPrecio = 4;
-          let colAnticipo = 5;
-
-          if (headerRowIndex !== -1) {
-            const headers = (rawData[headerRowIndex] || []).map((c) => String(c).toLowerCase().trim());
-            const cIdx = headers.findIndex((h) => h.includes("cliente"));
-            const pIdx = headers.findIndex((h) => h.includes("producto"));
-            const qIdx = headers.findIndex((h) => h.includes("cant"));
-            const prIdx = headers.findIndex((h) => h.includes("precio"));
-            const aIdx = headers.findIndex((h) => h.includes("anticipo") || h.includes("seña"));
-
-            if (cIdx !== -1) colCliente = cIdx;
-            if (pIdx !== -1) colProducto = pIdx;
-            if (qIdx !== -1) colCantidad = qIdx;
-            if (prIdx !== -1) colPrecio = prIdx;
-            if (aIdx !== -1) colAnticipo = aIdx;
-          }
-
-          const clienteVal = String(r[colCliente] ?? "").trim();
-          const productoVal = String(r[colProducto] ?? "").trim();
-          const cantidadVal = Number(r[colCantidad]) || 1;
-          const precioVal = Number(r[colPrecio]) || 0;
-          const anticipoVal = Number(r[colAnticipo]) || 0;
-
-          if (clienteVal || productoVal || precioVal > 0) {
-            parsedRows.push({
-              id: `row-imp-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-              cliente: clienteVal,
-              producto: productoVal,
-              cantidad: cantidadVal,
-              precio: precioVal,
-              anticipo: anticipoVal,
-            });
-          }
-        }
-
-        if (parsedRows.length > 0) {
-          setRows(parsedRows);
-          if (importedDiscount > 0) {
-            setDiscountType("fixed");
-            setDiscountValue(importedDiscount);
-          }
-          toast.success("¡Planilla importada con éxito!", {
-            description: `Se cargaron ${parsedRows.length} fila(s) listas para que puedas modificarlas.`,
-          });
-        } else {
-          toast.warning("No se encontraron filas válidas en el archivo Excel");
-        }
-      } catch (err) {
-        toast.error("Error al procesar el archivo Excel. Verificá el formato.");
-        console.error(err);
-      } finally {
-        if (fileInputRef.current) {
-          fileInputRef.current.value = "";
+      let headerRowIndex = -1;
+      for (let i = 0; i < Math.min(rawData.length, 10); i++) {
+        const rowStr = (rawData[i] || [])
+          .map((c) => String(c).toLowerCase())
+          .join(" ");
+        if (
+          rowStr.includes("cliente") &&
+          (rowStr.includes("producto") || rowStr.includes("total"))
+        ) {
+          headerRowIndex = i;
+          break;
         }
       }
-    };
 
-    reader.readAsArrayBuffer(file);
+      const parsedRows: PlanillaRow[] = [];
+      let importedDiscount = 0;
+      const startIndex = headerRowIndex !== -1 ? headerRowIndex + 1 : 0;
+
+      for (let i = startIndex; i < rawData.length; i++) {
+        const r = rawData[i] || [];
+        if (r.length === 0) continue;
+
+        const rowText = r.map((c) => String(c).toLowerCase()).join(" ");
+
+        if (rowText.includes("descuento")) {
+          const num = r.find(
+            (val) =>
+              typeof val === "number" ||
+              (String(val).trim() !== "" &&
+                !isNaN(Number(val)) &&
+                Number(val) !== 0)
+          );
+          if (num !== undefined) importedDiscount = Math.abs(Number(num));
+          continue;
+        }
+
+        if (
+          rowText.includes("subtotal") ||
+          rowText.includes("total final") ||
+          rowText.includes("saldo final") ||
+          rowText.includes("total anticipos") ||
+          rowText.includes("mirta cosmética")
+        ) {
+          continue;
+        }
+
+        let colCliente = 1;
+        let colProducto = 2;
+        let colCantidad = 3;
+        let colPrecio = 4;
+        let colAnticipo = 5;
+
+        if (headerRowIndex !== -1) {
+          const headers = (rawData[headerRowIndex] || []).map((c) =>
+            String(c).toLowerCase().trim()
+          );
+          const cIdx = headers.findIndex((h) => h.includes("cliente"));
+          const pIdx = headers.findIndex((h) => h.includes("producto"));
+          const qIdx = headers.findIndex((h) => h.includes("cant"));
+          const prIdx = headers.findIndex((h) => h.includes("precio"));
+          const aIdx = headers.findIndex(
+            (h) => h.includes("anticipo") || h.includes("seña")
+          );
+
+          if (cIdx !== -1) colCliente = cIdx;
+          if (pIdx !== -1) colProducto = pIdx;
+          if (qIdx !== -1) colCantidad = qIdx;
+          if (prIdx !== -1) colPrecio = prIdx;
+          if (aIdx !== -1) colAnticipo = aIdx;
+        }
+
+        const clienteVal = String(r[colCliente] ?? "").trim();
+        const productoVal = String(r[colProducto] ?? "").trim();
+        const cantidadVal = Number(r[colCantidad]) || 1;
+        const precioVal = Number(r[colPrecio]) || 0;
+        const anticipoVal = Number(r[colAnticipo]) || 0;
+
+        if (clienteVal || productoVal || precioVal > 0) {
+          parsedRows.push({
+            id: `row-imp-${Date.now()}-${i}-${Math.random()
+              .toString(36)
+              .slice(2, 6)}`,
+            cliente: clienteVal,
+            producto: productoVal,
+            cantidad: cantidadVal,
+            precio: precioVal,
+            anticipo: anticipoVal,
+          });
+        }
+      }
+
+      if (parsedRows.length > 0) {
+        setRows(parsedRows);
+        if (importedDiscount > 0) {
+          setDiscountType("fixed");
+          setDiscountValue(importedDiscount);
+        }
+        toast.success("¡Planilla importada con éxito!", {
+          description: `Se cargaron ${parsedRows.length} fila(s) listas para que puedas modificarlas.`,
+        });
+      } else {
+        toast.warning("No se encontraron filas válidas en el archivo Excel");
+      }
+    } catch (err) {
+      toast.error(
+        "Error al procesar el archivo Excel (.xlsx). Verificá el formato."
+      );
+      console.error(err);
+    } finally {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
   };
 
   return (
@@ -531,7 +609,7 @@ export default function AdminPlanillaPage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".xlsx, .xls, .csv"
+        accept=".xlsx"
         className="hidden"
         onChange={handleImportExcel}
       />

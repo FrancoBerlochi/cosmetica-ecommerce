@@ -75,9 +75,25 @@ export default function AdminEnviosPage() {
 
         <button
           type="button"
-          onClick={() =>
-            toast.success("Configuración de Correo Argentino guardada")
-          }
+          onClick={async () => {
+            try {
+              const res = await fetch("/api/admin/shipping", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  type: "settings",
+                  settings: {
+                    free_shipping_threshold: settings.free_shipping_threshold,
+                    correo_argentino_mode: settings.correo_argentino_mode,
+                  },
+                }),
+              });
+              if (!res.ok) throw new Error();
+              toast.success("Configuración de Correo Argentino guardada");
+            } catch {
+              toast.error("Error al guardar la configuración de envío");
+            }
+          }}
           className="py-3 px-6 rounded-full bg-[#111111] text-white text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-2 hover:bg-[#292526] cursor-pointer"
         >
           <Save className="w-4 h-4 text-[#F4B8C8]" />
@@ -190,9 +206,22 @@ export default function AdminEnviosPage() {
 
             <button
               type="button"
-              onClick={() =>
-                toast.success(`Tarifas actualizadas para ${zone.name}`)
-              }
+              onClick={async () => {
+                try {
+                  const res = await fetch("/api/admin/shipping", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      type: "zone",
+                      zone,
+                    }),
+                  });
+                  if (!res.ok) throw new Error();
+                  toast.success(`Tarifas actualizadas para ${zone.name}`);
+                } catch {
+                  toast.error("No se pudieron guardar las tarifas de la zona");
+                }
+              }}
               className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-bold uppercase tracking-wider hover:bg-[#292526] transition cursor-pointer"
             >
               Guardar Tarifas de Zona

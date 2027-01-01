@@ -173,7 +173,7 @@ export default function AdminProductosPage() {
     }
   };
 
-  const handleSaveProduct = (e: React.FormEvent) => {
+  const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
 
@@ -238,13 +238,52 @@ export default function AdminProductosPage() {
       })),
     };
 
-    upsertProduct(newProduct);
-    setIsModalOpen(false);
-    toast.success(
-      editingId
-        ? `Producto "${newProduct.name}" actualizado`
-        : `Producto "${newProduct.name}" creado en el catálogo`
-    );
+    try {
+      const res = await fetch("/api/admin/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingId || undefined,
+          name: newProduct.name,
+          slug: newProduct.slug,
+          short_description: newProduct.short_description,
+          description: newProduct.description,
+          product_type: newProduct.product_type,
+          base_price: newProduct.base_price,
+          compare_at_price: newProduct.compare_at_price,
+          weight_grams: newProduct.weight_grams,
+          is_active: newProduct.is_active,
+          is_featured: newProduct.is_featured,
+          low_stock_threshold: newProduct.low_stock_threshold,
+          skin_types: newProduct.skin_types,
+          routine_step: newProduct.routine_step,
+          key_ingredients: newProduct.key_ingredients,
+          discreet_shipping_badge: newProduct.discreet_shipping_badge,
+          image_url: imageUrl,
+          variants: newProduct.variants,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data?.error || "No se pudo guardar el producto.");
+      }
+
+      if (data.productId) {
+        newProduct.id = data.productId;
+      }
+
+      upsertProduct(newProduct);
+      setIsModalOpen(false);
+      toast.success(
+        editingId
+          ? `Producto "${newProduct.name}" actualizado`
+          : `Producto "${newProduct.name}" creado en el catálogo`
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Error guardando producto."
+      );
+    }
   };
 
   return (
@@ -335,13 +374,18 @@ export default function AdminProductosPage() {
                     type="number"
                     min={0}
                     value={variant.stock}
-                    onChange={(e) =>
-                      updateVariantStock(
-                        product.id,
-                        variant.id,
-                        Number(e.target.value)
-                      )
-                    }
+                    onChange={(e) => {
+                      const nextStock = Math.max(0, Number(e.target.value));
+                      updateVariantStock(product.id, variant.id, nextStock);
+                      fetch("/api/admin/products", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          variantId: variant.id,
+                          stock: nextStock,
+                        }),
+                      }).catch(() => {});
+                    }}
                     className="w-12 sm:w-14 px-1.5 sm:px-2 py-0.5 rounded-lg bg-white border border-[#FCE7F3] text-center font-bold text-xs"
                     title="Stock disponible"
                   />
@@ -360,9 +404,18 @@ export default function AdminProductosPage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  deleteProduct(product.id);
-                  toast.info(`Producto "${product.name}" eliminado`);
+                onClick={async () => {
+                  try {
+                    const res = await fetch(
+                      `/api/admin/products?id=${encodeURIComponent(product.id)}`,
+                      { method: "DELETE" }
+                    );
+                    if (!res.ok) throw new Error("No se pudo eliminar");
+                    deleteProduct(product.id);
+                    toast.info(`Producto "${product.name}" eliminado`);
+                  } catch {
+                    toast.error("Error al eliminar el producto en el servidor");
+                  }
                 }}
                 className="p-1.5 sm:p-2 rounded-xl bg-white border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
                 title="Eliminar producto"

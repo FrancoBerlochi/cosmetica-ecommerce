@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   CheckCircle2,
@@ -13,6 +13,23 @@ import {
 import { getCorreoArgentinoTrackingUrl } from "@/lib/shipping/correo-argentino";
 import { formatARS } from "@/lib/utils";
 import { useStore } from "@/store/useStore";
+import { OrderStatusType, ShippingMethodType } from "@/types/database";
+
+interface TrackedOrderView {
+  order_number: string;
+  customer_name: string;
+  shipping_method: ShippingMethodType;
+  shipping_address: {
+    city: string;
+    province: string;
+    branchName?: string;
+    street?: string;
+    number?: string;
+  };
+  order_status: OrderStatusType;
+  tracking_number?: string | null;
+  total: number;
+}
 
 function SeguimientoContent() {
   const searchParams = useSearchParams();
@@ -20,14 +37,60 @@ function SeguimientoContent() {
 
   const orders = useStore((s) => s.orders);
   const [query, setQuery] = useState(initialQuery);
+  const [remoteOrder, setRemoteOrder] = useState<TrackedOrderView | null>(null);
+  const [supabaseActive, setSupabaseActive] = useState(false);
+  const [searching, setSearching] = useState(false);
 
-  const matchedOrder = orders.find(
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 4) {
+      return;
+    }
+
+    let active = true;
+    const timer = setTimeout(() => {
+      setSearching(true);
+      fetch(`/api/orders/track?q=${encodeURIComponent(trimmed)}`, {
+        cache: "no-store",
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (!active) return;
+          if (data?.configured) {
+            setSupabaseActive(true);
+            setRemoteOrder(data.order || null);
+          } else {
+            setSupabaseActive(false);
+            setRemoteOrder(null);
+          }
+        })
+        .catch(() => {
+          if (active) setRemoteOrder(null);
+        })
+        .finally(() => {
+          if (active) setSearching(false);
+        });
+    }, 300);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
+
+  const localMatchedOrder = orders.find(
     (o) =>
       o.order_number.toLowerCase() === query.trim().toLowerCase() ||
       (o.tracking_number &&
         o.tracking_number.toLowerCase() === query.trim().toLowerCase()) ||
       o.customer_email.toLowerCase() === query.trim().toLowerCase()
   );
+
+  const matchedOrder: TrackedOrderView | undefined = supabaseActive
+    ? query.trim().length >= 4
+      ? remoteOrder || undefined
+      : undefined
+    : localMatchedOrder;
 
   const steps = [
     { id: "awaiting_payment", label: "Pedido Recibido" },
@@ -54,8 +117,8 @@ function SeguimientoContent() {
           Seguimiento de tu Pedido
         </h1>
         <p className="text-xs sm:text-sm text-[#6B6568] max-w-xl mx-auto">
-          Ingresá tu número de orden (ej. <strong>MC-1042</strong>), código
-          Track &amp; Trace de Correo Argentino o tu email de compra.
+          Ingresá tu número de orden (ej. <strong>MC-1042</strong>) o tu código
+          Track &amp; Trace de Correo Argentino.
         </p>
       </div>
 
@@ -73,7 +136,11 @@ function SeguimientoContent() {
         </div>
       </div>
 
-      {matchedOrder ? (
+      {searching && supabaseActive ? (
+        <div className="p-8 rounded-2xl bg-[#FFF9FB] border border-[#FCE7F3] text-center text-xs text-[#6B6568]">
+          Consultando estado actualizado del envío...
+        </div>
+      ) : matchedOrder ? (
         <div className="p-4 sm:p-6 lg:p-8 rounded-2xl sm:rounded-3xl bg-[#FFF9FB] border border-[#F4B8C8] space-y-6 sm:space-y-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 sm:pb-5 border-b border-[#FCE7F3]">
             <div>
@@ -91,7 +158,7 @@ function SeguimientoContent() {
                         matchedOrder.shipping_address.branchName ||
                         matchedOrder.shipping_address.city
                       })`
-                    : `Correo Argentino · Envío a Domicilio (${matchedOrder.shipping_address.street} ${matchedOrder.shipping_address.number}, ${matchedOrder.shipping_address.city})`}
+                    : `Correo Argentino · Envío a Domicilio (${matchedOrder.shipping_address.city}, ${matchedOrder.shipping_address.province})`}
                 </strong>
               </p>
             </div>
@@ -130,7 +197,9 @@ function SeguimientoContent() {
                       completed ? "text-[#F4B8C8]" : "text-neutral-300"
                     }`}
                   />
-                  <p className="text-[11px] sm:text-xs font-semibold leading-tight">{step.label}</p>
+                  <p className="text-[11px] sm:text-xs font-semibold leading-tight">
+                    {step.label}
+                  </p>
                 </div>
               );
             })}
@@ -190,8 +259,9 @@ function SeguimientoContent() {
             No encontramos un pedido con &ldquo;{query}&rdquo;
           </p>
           <p className="text-xs text-[#6B6568]">
-            Probá ingresando el pedido de demostración <strong>MC-1042</strong>{" "}
-            o <strong>MC-1043</strong>.
+            {supabaseActive
+              ? "Verificá tu número de orden en el correo de confirmación que recibiste al comprar."
+              : "Probá ingresando el pedido de demostración MC-1042 o MC-1043."}
           </p>
         </div>
       )}

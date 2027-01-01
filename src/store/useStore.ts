@@ -75,6 +75,14 @@ interface StoreState {
   addReview: (review: ProductReview) => void;
   toggleReviewApproval: (reviewId: string) => void;
   updateSettings: (settings: Partial<StoreSettings>) => void;
+  hydrateFromServer: (data: {
+    products?: Product[];
+    orders?: Order[];
+    shippingZones?: ShippingZone[];
+    coupons?: Coupon[];
+    reviews?: ProductReview[];
+    settings?: StoreSettings;
+  }) => void;
 }
 
 export const useStore = create<StoreState>()(
@@ -300,6 +308,16 @@ export const useStore = create<StoreState>()(
       updateSettings: (partialSettings) =>
         set((state) => ({
           settings: { ...state.settings, ...partialSettings },
+        })),
+
+      hydrateFromServer: (data) =>
+        set((state) => ({
+          products: data.products ?? state.products,
+          orders: data.orders ?? state.orders,
+          shippingZones: data.shippingZones ?? state.shippingZones,
+          coupons: data.coupons ?? state.coupons,
+          reviews: data.reviews ?? state.reviews,
+          settings: data.settings ?? state.settings,
         })),
     }),
     {
